@@ -1,0 +1,6 @@
+{
+  "name": "MeBit Telegram Bot Manager",
+  "description": "Telegram support forwarding, hourly auto-reply, offline follow-up, and rate-limited Firebase broadcast manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
