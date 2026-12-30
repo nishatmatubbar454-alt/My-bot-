@@ -161,6 +161,7 @@ export class TelegramBotEngine {
   private stopRequested = new Map<string, boolean>();
   private firstPollSinceWake = true;
   private wakeAtIso = new Date().toISOString();
+  private lastPollErrorLogAt = 0;
 
   constructor(store: FirebaseStore) {
     this.store = store;
@@ -257,10 +258,12 @@ export class TelegramBotEngine {
       return { ok: false, description: 'TELEGRAM_BOT_TOKEN is not configured' };
     }
     try {
+      const timeoutMs = method === 'getUpdates' ? 40_000 : 15_000;
       const response = await fetch(`${this.getApiBase()}/${method}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const data = (await response.json()) as TelegramApiResponse<T>;
       return data;
@@ -305,6 +308,7 @@ export class TelegramBotEngine {
       this.pollingActive = false;
       this.lastError =
         'Add TELEGRAM_BOT_TOKEN in Settings → Secrets to connect your live Telegram bot.';
+      console.warn('[Telegram] TELEGRAM_BOT_TOKEN is missing. Bot polling is disabled.');
       return;
     }
 
@@ -313,6 +317,7 @@ export class TelegramBotEngine {
       this.telegramConnected = false;
       this.pollingActive = false;
       this.lastError = me.description || 'Failed to verify Telegram bot token';
+      console.error(`[Telegram] getMe failed: ${this.lastError}`);
       return;
     }
 
@@ -351,6 +356,19 @@ export class TelegramBotEngine {
 
         if (!res.ok) {
           this.lastError = res.description || 'Polling error';
+          const now = Date.now();
+          if (now - this.lastPollErrorLogAt >= 30_000) {
+            this.lastPollErrorLogAt = now;
+            if (res.error_code === 409) {
+              console.error(
+                '[Telegram] 409 Conflict: Another server/instance (e.g. AI Studio preview) is polling this same bot token. Stop the other instance to receive updates here.',
+              );
+            } else {
+              console.error(
+                `[Telegram] Polling error (${res.error_code || 'network'}): ${this.lastError}`,
+              );
+            }
+          }
           if (res.error_code === 429) {
             const waitSec = res.parameters?.retry_after || 3;
             await sleep(waitSec * 1000 + 300);

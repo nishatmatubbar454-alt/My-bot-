@@ -1,14 +1,17 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { FirebaseStore, DEFAULT_BOT_SETTINGS } from './server/firebaseStore.ts';
 import { TelegramBotEngine } from './server/botEngine.ts';
 import { getGitHubStatus, pushProjectToGitHub } from './server/githubSync.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+// When bundled to dist/server.mjs, __dirname ends with /dist — resolve project root safely.
+const appRootDir =
+  path.basename(__dirname) === 'dist' ? path.resolve(__dirname, '..') : __dirname;
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -17,10 +20,20 @@ async function bootstrap() {
   app.use(express.json({ limit: '1mb' }));
 
   const store = new FirebaseStore();
-  await store.init();
-
   const botEngine = new TelegramBotEngine(store);
-  await botEngine.start();
+
+  // Fast health check endpoint for hosting platforms & UptimeRobot
+  app.get('/health', (_req: Request, res: Response) => {
+    const status = botEngine.getRuntimeStatus();
+    res.json({
+      ok: true,
+      telegramConfigured: status.telegramConfigured,
+      telegramConnected: status.telegramConnected,
+      pollingActive: status.pollingActive,
+      firebaseConnected: status.firebaseConnected,
+      uptimeSec: Math.floor(process.uptime()),
+    });
+  });
 
   // Dashboard snapshot
   app.get('/api/dashboard', (_req: Request, res: Response) => {
@@ -206,7 +219,7 @@ async function bootstrap() {
 
   // Server-side GitHub sync (reads GITHUB_TOKEN strictly from process.env)
   app.get('/api/github/status', (_req: Request, res: Response) => {
-    res.json(getGitHubStatus(__dirname));
+    res.json(getGitHubStatus(appRootDir));
   });
 
   app.post('/api/github/push', async (req: Request, res: Response) => {
@@ -217,7 +230,7 @@ async function bootstrap() {
         typeof req.body?.commitMessage === 'string' ? req.body.commitMessage.trim() : undefined;
 
       const result = await pushProjectToGitHub({
-        rootDir: __dirname,
+        rootDir: appRootDir,
         repoInput: repoUrl,
         branch,
         commitMessage,
@@ -232,22 +245,56 @@ async function bootstrap() {
   });
 
   // Vite integration in development; static serving in production
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
+  const distPath = path.join(appRootDir, 'dist');
+  const hasDistBuild = fs.existsSync(path.join(distPath, 'index.html'));
+  const mountStaticDist = () => {
+    if (!hasDistBuild) {
+      app.get('*', (_req: Request, res: Response) => {
+        res
+          .status(200)
+          .send('MeBit Telegram Bot Manager backend is running. Run "npm run build" to serve the web dashboard.');
+      });
+      return;
+    }
     app.use(express.static(distPath));
     app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
+  };
+
+  if (process.env.NODE_ENV === 'production') {
+    mountStaticDist();
+  } else {
+    try {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } catch (err) {
+      console.warn(
+        'Vite dev middleware unavailable; falling back to static dist build.',
+        err instanceof Error ? err.message : String(err),
+      );
+      mountStaticDist();
+    }
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`MeBit Telegram Bot Manager running on http://localhost:${PORT}`);
+    console.log(`MeBit Telegram Bot Manager running on http://0.0.0.0:${PORT}`);
+    void (async () => {
+      try {
+        await store.init();
+        await botEngine.start();
+        const status = botEngine.getRuntimeStatus();
+        console.log(
+          `[Startup] Mode=${process.env.NODE_ENV || 'development'} | Firebase=${status.firebaseConnected ? 'connected' : 'disconnected'} | Telegram=${status.telegramConnected ? `@${status.botUsername}` : status.telegramConfigured ? 'error' : 'missing TELEGRAM_BOT_TOKEN'} | AdminID=${status.adminChatId}`,
+        );
+      } catch (err) {
+        console.error('[Startup] Background initialization failed:', err);
+      }
+    })();
   });
 }
 

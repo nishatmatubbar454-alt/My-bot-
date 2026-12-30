@@ -124,8 +124,12 @@ The app runs on `http://localhost:3000` (Express backend + Vite middleware).
 ```bash
 npm install
 npm run build
-NODE_ENV=production npx tsx server.ts
+npm run start:prod
 ```
+
+- `npm run build` builds both the frontend (`dist/`) and the standalone Node.js server bundle (`dist/server.mjs`).
+- `npm run start:prod` runs `NODE_ENV=production node dist/server.mjs` and works on Node.js 20+ without needing `tsx`.
+- Note: `npm start` (`node server.ts`) requires Node.js 22.6+.
 
 Type-check:
 
@@ -140,7 +144,13 @@ npm run lint
 Because this project runs a persistent Express server with Telegram long-polling (`getUpdates`) and a background queue worker:
 - **Recommended (runs as-is):** Long-running Node.js hosts such as **Bot-Hosting.net**, **FPS.ms**, **Render.com** (Web Service), **Koyeb**, **Railway**, **Fly.io**, or **Oracle Cloud Always Free** (Ubuntu VM + PM2).
 - **Serverless platforms** (such as Vercel or Cloudflare Workers) do not run continuous background polling loops without rewriting the bot to use Telegram Webhooks and an external queue/cron runner.
-- If using a free tier that sleeps when idle, ping `/api/dashboard` periodically (for example every 5 minutes via UptimeRobot).
+- If using a free tier that sleeps when idle, ping `/health` periodically (for example every 5 minutes via UptimeRobot).
+
+### Troubleshooting (Hosted Bot Not Responding)
+1. **HTTP `409 Conflict`:** Telegram allows only **one** running `getUpdates` poller per bot token. If AI Studio preview and your external host run the same `TELEGRAM_BOT_TOKEN` at the same time, stop the other instance or use a separate test token.
+2. **Missing Environment Variables:** `.env` secrets are never pushed to GitHub. Add `TELEGRAM_BOT_TOKEN`, `ADMIN_CHAT_ID=5569819998`, `FIREBASE_DATABASE_URL=https://me-bit-default-rtdb.firebaseio.com`, and `NODE_ENV=production` in your host's Environment Variables panel.
+3. **Build / Start Commands:** Set Build Command to `npm install && npm run build` and Start Command to `npm run start:prod`.
+4. **Health Check:** Open `https://your-host-url/health` to confirm `telegramConnected`, `pollingActive`, and `firebaseConnected`.
 
 ---
 
