@@ -261,10 +261,26 @@ export async function pushProjectToGitHub(params: {
     }
   }
 
+  // Pre-push safety scan: block accidental hardcoded tokens from ever reaching GitHub
+  const secretPatterns = [
+    /\bghp_[A-Za-z0-9]{20,}\b/,
+    /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+    /\b\d{8,10}:[A-Za-z0-9_-]{30,}\b/,
+  ];
+
   // Upload blobs via GitHub Git Data API
   const treeEntries: Array<{ path: string; mode: '100644'; type: 'blob'; sha: string }> = [];
   for (const file of files) {
-    const contentBase64 = fs.readFileSync(file.absPath).toString('base64');
+    const rawBuffer = fs.readFileSync(file.absPath);
+    if (!/\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|zip)$/i.test(file.relPath)) {
+      const textSample = rawBuffer.toString('utf8');
+      if (secretPatterns.some((re) => re.test(textSample))) {
+        throw new Error(
+          `Blocked push for safety: ${file.relPath} appears to contain a raw token. Move it to environment variables (env / Secrets) first.`,
+        );
+      }
+    }
+    const contentBase64 = rawBuffer.toString('base64');
     const blobRes = await ghRequest<{ sha: string }>(`/repos/${owner}/${repo}/git/blobs`, token, {
       method: 'POST',
       body: {

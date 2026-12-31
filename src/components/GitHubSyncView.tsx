@@ -218,11 +218,14 @@ export function GitHubSyncView() {
             Configure these variables in AI Studio <strong>Settings → Secrets</strong>. Your token stays strictly on the server and is never displayed on this website:
           </p>
           <div className="bg-slate-50 border border-slate-200 rounded-md p-3 font-mono text-[11px] text-slate-800 space-y-1">
+            <div>TELEGRAM_BOT_TOKEN=&lt;your_bot_token&gt;</div>
+            <div>ADMIN_CHAT_ID=5569819998</div>
+            <div>FIREBASE_DATABASE_URL=https://me-bit-default-rtdb.firebaseio.com</div>
             <div>GITHUB_TOKEN=&lt;your_github_pat&gt;</div>
             <div>GITHUB_REPO_URL=https://github.com/nishatmatubbar454-alt/My-bot-.git</div>
           </div>
           <p>
-            When you click <strong>Push to GitHub</strong>, the server safely skips <span className="font-mono">node_modules</span>, <span className="font-mono">dist</span>, <span className="font-mono">.git</span>, and all secret <span className="font-mono">.env</span> files before pushing through the official GitHub REST API.
+            When you click <strong>Push to GitHub</strong>, only project code and the empty <span className="font-mono">.env.example</span> template are pushed. The server skips <span className="font-mono">node_modules</span>, <span className="font-mono">dist</span>, <span className="font-mono">.git</span>, and all secret <span className="font-mono">.env</span> files, and blocks accidental raw tokens automatically.
           </p>
         </div>
       </section>
