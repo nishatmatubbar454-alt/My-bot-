@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Database,
   MessageSquare,
+  Power,
   Radio,
   RefreshCw,
   Send,
@@ -15,7 +16,9 @@ interface OverviewViewProps {
   onNavigate: (tab: 'overview' | 'subscribers' | 'broadcasts' | 'simulator' | 'settings') => void;
   onReconnectTelegram: () => Promise<void>;
   onReconnectFirebase: () => Promise<void>;
+  onToggleBot: (enabled: boolean) => Promise<void>;
   reconnecting: boolean;
+  togglingBot: boolean;
 }
 
 function formatShortTime(iso: string): string {
@@ -48,14 +51,70 @@ export function OverviewView({
   onNavigate,
   onReconnectTelegram,
   onReconnectFirebase,
+  onToggleBot,
   reconnecting,
+  togglingBot,
 }: OverviewViewProps) {
   const { status, settings, stats, broadcasts, messages } = snapshot;
   const latestBroadcast = broadcasts[0];
   const recentMessages = [...messages].reverse().slice(0, 8);
+  const botEnabled = status.botEnabled !== false;
 
   return (
     <div className="space-y-6">
+      {/* Bot Power ON / OFF Control */}
+      <section className="bg-white border border-slate-200 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <div
+            className={`w-9 h-9 rounded-md flex items-center justify-center shrink-0 ${
+              botEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+            }`}
+          >
+            <Power className="w-4 h-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Bot Power: {botEnabled ? 'ON' : 'OFF'}
+              </h2>
+              {status.botUsername && (
+                <span className="text-xs font-mono text-slate-500">@{status.botUsername}</span>
+              )}
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {botEnabled
+                ? status.pollingActive
+                  ? 'Telegram polling is active. Incoming messages are being forwarded and replied to automatically.'
+                  : status.telegramConfigured
+                    ? status.lastError || 'Connecting to Telegram Bot API...'
+                    : 'Waiting for TELEGRAM_BOT_TOKEN secret on the server.'
+                : 'Bot polling is stopped. Pending Telegram messages stay safely queued and will be recovered automatically when turned back ON.'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={togglingBot}
+          onClick={() => void onToggleBot(!botEnabled)}
+          className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+            botEnabled
+              ? 'bg-red-600 hover:bg-red-700 text-white'
+              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+          }`}
+        >
+          <Power className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>
+            {togglingBot
+              ? botEnabled
+                ? 'Turning Off...'
+                : 'Turning On...'
+              : botEnabled
+                ? 'Turn Bot Off'
+                : 'Turn Bot On'}
+          </span>
+        </button>
+      </section>
       {/* Setup notice when TELEGRAM_BOT_TOKEN is not yet added to Secrets */}
       {!status.telegramConfigured && (
         <div className="border border-amber-200 bg-amber-50 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -285,20 +344,26 @@ export function OverviewView({
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900">Telegram Bot API</div>
                   <div className="text-xs text-slate-500 mt-0.5 truncate">
-                    {status.telegramConnected
-                      ? `@${status.botUsername || status.botFirstName} · Long polling active`
-                      : status.telegramConfigured
-                        ? status.lastError || 'Verification pending'
-                        : 'Awaiting TELEGRAM_BOT_TOKEN secret'}
+                    {!botEnabled
+                      ? `${status.botUsername ? `@${status.botUsername} · ` : ''}Turned OFF (polling stopped)`
+                      : status.telegramConnected
+                        ? `@${status.botUsername || status.botFirstName} · Long polling active`
+                        : status.telegramConfigured
+                          ? status.lastError || 'Verification pending'
+                          : 'Awaiting TELEGRAM_BOT_TOKEN secret'}
                   </div>
                 </div>
               </div>
               <span
                 className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
-                  status.telegramConnected ? 'text-emerald-700' : 'text-amber-700'
+                  !botEnabled
+                    ? 'text-slate-500'
+                    : status.telegramConnected
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
                 }`}
               >
-                {status.telegramConnected ? 'Connected' : 'Setup Needed'}
+                {!botEnabled ? 'OFF' : status.telegramConnected ? 'Connected' : 'Setup Needed'}
               </span>
             </div>
 

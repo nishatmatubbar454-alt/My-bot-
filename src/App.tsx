@@ -34,6 +34,7 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [togglingBot, setTogglingBot] = useState(false);
 
   const fetchSnapshot = useCallback(async () => {
     try {
@@ -78,6 +79,20 @@ export default function App() {
       await fetchSnapshot();
     } finally {
       setReconnecting(false);
+    }
+  }
+
+  async function handleToggleBot(enabled: boolean) {
+    setTogglingBot(true);
+    try {
+      await fetch('/api/bot/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      await fetchSnapshot();
+    } finally {
+      setTogglingBot(false);
     }
   }
 
@@ -343,7 +358,9 @@ export default function App() {
               onNavigate={setActiveTab}
               onReconnectTelegram={handleReconnectTelegram}
               onReconnectFirebase={handleReconnectFirebase}
+              onToggleBot={handleToggleBot}
               reconnecting={reconnecting}
+              togglingBot={togglingBot}
             />
           ) : activeTab === 'subscribers' ? (
             <SubscribersView

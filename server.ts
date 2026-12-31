@@ -27,6 +27,7 @@ async function bootstrap() {
     const status = botEngine.getRuntimeStatus();
     res.json({
       ok: true,
+      botEnabled: status.botEnabled,
       telegramConfigured: status.telegramConfigured,
       telegramConnected: status.telegramConnected,
       pollingActive: status.pollingActive,
@@ -71,6 +72,23 @@ async function bootstrap() {
     botEngine.stop();
     await botEngine.start();
     res.json({ ok: true, status: botEngine.getRuntimeStatus() });
+  });
+
+  // Turn bot ON or OFF (stops/starts Telegram polling immediately & persists in Firebase)
+  app.post('/api/bot/toggle', async (req: Request, res: Response) => {
+    if (typeof req.body?.enabled !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'enabled boolean is required.' });
+      return;
+    }
+    try {
+      const status = await botEngine.setBotEnabled(req.body.enabled);
+      res.json({ ok: true, status });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to toggle bot state.',
+      });
+    }
   });
 
   // Start broadcast from dashboard (enforces single active broadcast)

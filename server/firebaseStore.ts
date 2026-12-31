@@ -61,6 +61,7 @@ export const DEFAULT_BOT_SETTINGS: BotSettings = {
   broadcastPromptText:
     '📢 ব্রডকাস্ট মোড চালু হয়েছে!\n\nআপনি সকল সক্রিয় ইউজারকে যে মেসেজটি পাঠাতে চান তা এখন লিখে পাঠান।',
   adminChatIdOverride: '',
+  botEnabled: true,
   boldAllMessages: true,
   cooldownMinutes: 60,
   offlineTriggerCount: 2,

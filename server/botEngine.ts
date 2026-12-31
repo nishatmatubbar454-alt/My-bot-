@@ -162,6 +162,8 @@ export class TelegramBotEngine {
   private firstPollSinceWake = true;
   private wakeAtIso = new Date().toISOString();
   private lastPollErrorLogAt = 0;
+  private pollAbortController: AbortController | null = null;
+  private pollGeneration = 0;
 
   constructor(store: FirebaseStore) {
     this.store = store;
@@ -253,17 +255,22 @@ export class TelegramBotEngine {
   private async tgCall<T>(
     method: string,
     payload: Record<string, unknown>,
+    externalSignal?: AbortSignal,
   ): Promise<TelegramApiResponse<T>> {
     if (!this.token) {
       return { ok: false, description: 'TELEGRAM_BOT_TOKEN is not configured' };
     }
     try {
       const timeoutMs = method === 'getUpdates' ? 40_000 : 15_000;
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      const signal = externalSignal
+        ? AbortSignal.any([timeoutSignal, externalSignal])
+        : timeoutSignal;
       const response = await fetch(`${this.getApiBase()}/${method}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
       const data = (await response.json()) as TelegramApiResponse<T>;
       return data;
@@ -285,6 +292,7 @@ export class TelegramBotEngine {
   }
 
   async start(): Promise<void> {
+    const gen = ++this.pollGeneration;
     this.wakeAtIso = new Date().toISOString();
     this.firstPollSinceWake = true;
 
@@ -295,6 +303,15 @@ export class TelegramBotEngine {
       lastWakeAt: this.wakeAtIso,
       lastRecoveredUpdates: 0,
     });
+
+    const settings = this.store.getSettings();
+    if (settings.botEnabled === false) {
+      this.pollAbort = true;
+      this.pollingActive = false;
+      this.lastError = undefined;
+      console.log('[Telegram] Bot is OFF (paused from dashboard). Polling not started.');
+      return;
+    }
 
     // Resume any interrupted running broadcast from its saved queue index
     const active = this.store.getActiveBroadcast();
@@ -313,6 +330,9 @@ export class TelegramBotEngine {
     }
 
     const me = await this.tgCall<TelegramUser>('getMe', {});
+    if (gen !== this.pollGeneration || this.store.getSettings().botEnabled === false) {
+      return;
+    }
     if (!me.ok || !me.result) {
       this.telegramConnected = false;
       this.pollingActive = false;
@@ -335,24 +355,56 @@ export class TelegramBotEngine {
     // Crucial for sleep-mode recovery: NEVER drop pending updates!
     await this.tgCall('deleteWebhook', { drop_pending_updates: false });
 
+    if (gen !== this.pollGeneration || this.store.getSettings().botEnabled === false) {
+      return;
+    }
+
     this.pollAbort = false;
     this.pollingActive = true;
-    void this.pollLoop();
+    void this.pollLoop(gen);
   }
 
   stop(): void {
+    this.pollGeneration += 1;
     this.pollAbort = true;
     this.pollingActive = false;
+    if (this.pollAbortController) {
+      this.pollAbortController.abort();
+      this.pollAbortController = null;
+    }
   }
 
-  private async pollLoop(): Promise<void> {
-    while (!this.pollAbort && this.token) {
+  async setBotEnabled(enabled: boolean): Promise<BotRuntimeStatus> {
+    await this.store.updateSettings({ botEnabled: enabled });
+    if (enabled) {
+      this.stop();
+      await this.start();
+    } else {
+      this.stop();
+      this.lastError = undefined;
+      console.log('[Telegram] Bot turned OFF from dashboard. Polling stopped.');
+    }
+    return this.getRuntimeStatus();
+  }
+
+  private async pollLoop(gen: number): Promise<void> {
+    while (!this.pollAbort && this.token && gen === this.pollGeneration) {
+      const controller = new AbortController();
+      this.pollAbortController = controller;
       try {
-        const res = await this.tgCall<TelegramUpdate[]>('getUpdates', {
-          offset: this.updateOffset,
-          timeout: this.firstPollSinceWake ? 5 : 25,
-          allowed_updates: ['message', 'callback_query'],
-        });
+        const res = await this.tgCall<TelegramUpdate[]>(
+          'getUpdates',
+          {
+            offset: this.updateOffset,
+            timeout: this.firstPollSinceWake ? 5 : 25,
+            allowed_updates: ['message', 'callback_query'],
+          },
+          controller.signal,
+        );
+
+        if (this.pollAbort || gen !== this.pollGeneration) {
+          break;
+        }
 
         if (!res.ok) {
           this.lastError = res.description || 'Polling error';
@@ -420,11 +472,20 @@ export class TelegramBotEngine {
           }
         }
       } catch (err) {
+        if (this.pollAbort || gen !== this.pollGeneration) {
+          break;
+        }
         this.lastError = err instanceof Error ? err.message : String(err);
         await sleep(3000);
+      } finally {
+        if (this.pollAbortController === controller) {
+          this.pollAbortController = null;
+        }
       }
     }
-    this.pollingActive = false;
+    if (gen === this.pollGeneration) {
+      this.pollingActive = false;
+    }
   }
 
   private async logMessage(params: {
@@ -1583,6 +1644,7 @@ export class TelegramBotEngine {
       botUsername: this.botUsername,
       botFirstName: this.botFirstName,
       adminChatId: this.getEffectiveAdminChatId(),
+      botEnabled: this.store.getSettings().botEnabled !== false,
       pollingActive: this.pollingActive,
       lastError: this.lastError,
       firebaseProjectId: fb.projectId,
@@ -1627,6 +1689,7 @@ export class TelegramBotEngine {
 
   async updateSettings(patch: Partial<BotSettings>): Promise<BotSettings> {
     const prevAdminId = this.getEffectiveAdminChatId();
+    const prevBotEnabled = this.store.getSettings().botEnabled !== false;
     const sanitized: Partial<BotSettings> = {};
     if (typeof patch.startGreetingTemplate === 'string' && patch.startGreetingTemplate.trim()) {
       sanitized.startGreetingTemplate = patch.startGreetingTemplate.trim().slice(0, 1000);
@@ -1648,6 +1711,9 @@ export class TelegramBotEngine {
       if (cleaned === '' || /^-?\d+$/.test(cleaned)) {
         sanitized.adminChatIdOverride = cleaned;
       }
+    }
+    if (typeof patch.botEnabled === 'boolean') {
+      sanitized.botEnabled = patch.botEnabled;
     }
     if (typeof patch.boldAllMessages === 'boolean') {
       sanitized.boldAllMessages = patch.boldAllMessages;
@@ -1683,6 +1749,15 @@ export class TelegramBotEngine {
     const updated = await this.store.updateSettings(sanitized);
     if (this.getEffectiveAdminChatId() !== prevAdminId) {
       await this.registerAdminCommands();
+    }
+    if (typeof sanitized.botEnabled === 'boolean' && sanitized.botEnabled !== prevBotEnabled) {
+      if (sanitized.botEnabled) {
+        this.stop();
+        await this.start();
+      } else {
+        this.stop();
+        this.lastError = undefined;
+      }
     }
     return updated;
   }

@@ -89,6 +89,7 @@ export interface BotSettings {
   adminWelcomeText: string;
   broadcastPromptText: string;
   adminChatIdOverride: string;
+  botEnabled: boolean;
   boldAllMessages: boolean;
   cooldownMinutes: number;
   offlineTriggerCount: number;
@@ -119,6 +120,7 @@ export interface BotRuntimeStatus {
   botUsername?: string;
   botFirstName?: string;
   adminChatId: string;
+  botEnabled: boolean;
   pollingActive: boolean;
   lastError?: string;
   firebaseProjectId: string;

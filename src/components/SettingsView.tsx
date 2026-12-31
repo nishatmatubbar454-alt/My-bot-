@@ -281,6 +281,18 @@ export function SettingsView({ settings, status, onSave, onReset }: SettingsView
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
+                checked={form.botEnabled !== false}
+                onChange={(e) => setForm({ ...form, botEnabled: e.target.checked })}
+                className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+              />
+              <span className="text-sm text-slate-800">
+                Bot Power <strong>ON</strong> (uncheck to pause Telegram polling & auto-replies)
+              </span>
+            </label>
+
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
                 checked={form.boldAllMessages}
                 onChange={(e) => setForm({ ...form, boldAllMessages: e.target.checked })}
                 className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
